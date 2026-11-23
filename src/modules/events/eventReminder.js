@@ -3,10 +3,20 @@ const { isPastEvent } = require('./eventLifecycle');
 const timestamp = value => value == null || value === '' ? NaN : new Date(value).getTime();
 // Two days and one day before the start, unless the organiser chose their own.
 const DEFAULT_REMINDER_HOURS = '48,24';
+// The "starting in an hour" nudge. It goes to EVERY event, including ones whose
+// organiser chose their own offsets, because it is the last-call message the
+// association wants every attendee to get. `EVENT_FINAL_REMINDER_HOURS=0` turns
+// it off; any other positive number moves it.
+const finalReminderHours = () => {
+    const raw = process.env.EVENT_FINAL_REMINDER_HOURS;
+    const hours = raw === undefined || raw === '' ? 1 : Number(raw);
+    return Number.isFinite(hours) && hours > 0 && hours <= 168 ? hours : 0;
+};
 const reminderOffsets = (event = {}) => {
     const own = Array.isArray(event.reminderOffsetsHours) ? event.reminderOffsetsHours : [];
     const fallback = process.env.EVENT_REMINDER_DEFAULT_HOURS === undefined ? DEFAULT_REMINDER_HOURS : String(process.env.EVENT_REMINDER_DEFAULT_HOURS);
-    return [...new Set((own.length ? own : fallback.split(',')).map(Number)
+    const final = finalReminderHours();
+    return [...new Set([...(own.length ? own : fallback.split(',')), ...(final ? [final] : [])].map(Number)
         .filter(hours => Number.isFinite(hours) && hours > 0 && hours <= 168))];
 };
 

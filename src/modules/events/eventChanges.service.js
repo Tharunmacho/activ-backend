@@ -65,11 +65,8 @@ const registrationReminderKey = (startAt, hours) => {
     return Number.isFinite(start) && Number.isFinite(offset) && offset > 0 && offset <= 168
         ? `${start}:${offset}` : '';
 };
-const currentReminderOffsets = event => {
-    const own = Array.isArray(event.reminderOffsetsHours) ? event.reminderOffsetsHours : [];
-    const fallback = process.env.EVENT_REMINDER_DEFAULT_HOURS === undefined ? require('./eventReminder').DEFAULT_REMINDER_HOURS : String(process.env.EVENT_REMINDER_DEFAULT_HOURS);
-    return (own.length ? own : fallback.split(',')).map(Number).filter(hours => Number.isFinite(hours) && hours > 0 && hours <= 168);
-};
+// One definition of "which reminders does this event have" — the sweep reads the same.
+const currentReminderOffsets = event => require('./eventReminder').reminderOffsets(event || {});
 
 const currentBookings = eventId => ({
     eventId, deletedAt: null,

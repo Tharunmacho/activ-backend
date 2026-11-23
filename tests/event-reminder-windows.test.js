@@ -1,15 +1,26 @@
-// Pure: reminders go 2 days and 1 day before the start, never late.
+// Pure: reminders go 2 days, 1 day and 1 hour before the start, never late.
 const assert = require('node:assert/strict');
 delete process.env.EVENT_REMINDER_DEFAULT_HOURS;
+delete process.env.EVENT_FINAL_REMINDER_HOURS;
 const { reminderOffsets, windowClosed } = require('../src/modules/events/eventReminder');
 const H = 3600000, start = Date.parse('2026-10-25T09:30:00Z');
-assert.deepEqual(reminderOffsets({}).sort((a, b) => b - a), [48, 24]);
-assert.deepEqual(reminderOffsets({ reminderOffsetsHours: [72, 2] }).sort((a, b) => b - a), [72, 2]);
-const offsets = [48, 24];
+assert.deepEqual(reminderOffsets({}).sort((a, b) => b - a), [48, 24, 1]);
+assert.deepEqual(reminderOffsets({ reminderOffsetsHours: [72, 2] }).sort((a, b) => b - a), [72, 2, 1], 'the 1-hour reminder reaches custom schedules too');
+assert.deepEqual(reminderOffsets({ reminderOffsetsHours: [1] }), [1], 'no duplicate when the organiser also chose 1h');
+process.env.EVENT_FINAL_REMINDER_HOURS = '0';
+assert.deepEqual(reminderOffsets({}).sort((a, b) => b - a), [48, 24], 'EVENT_FINAL_REMINDER_HOURS=0 switches it off');
+delete process.env.EVENT_FINAL_REMINDER_HOURS;
+const offsets = [48, 24, 1];
 assert.equal(windowClosed(start, 48, offsets, start - 47 * H), false, '47h out: the 2-day reminder is due');
 assert.equal(windowClosed(start, 48, offsets, start - 23 * H), true, '23h out: the 2-day window has passed');
 assert.equal(windowClosed(start, 24, offsets, start - 23 * H), false, '23h out: the 1-day reminder is due');
 assert.equal(windowClosed(start, 24, offsets, start + H), true, 'after the start nothing is due');
 assert.equal(windowClosed(start, 48, offsets, start - 30 * H), true, 'published 30h out: the missed 2-day reminder is not sent late');
 assert.equal(windowClosed(start, 48, offsets, start - 40 * H), false, 'a restart a few hours late still sends it');
+assert.equal(windowClosed(start, 24, offsets, start - 13 * H), false, '13h out: the 1-day reminder is still due (inside its grace)');
+assert.equal(windowClosed(start, 24, offsets, start - 59 * 60000), true, '59m out: the 1-day window has closed for the 1-hour one');
+assert.equal(windowClosed(start, 24, offsets, start - 2 * H), true, '2h out: a 1-day reminder this late is skipped, not sent');
+assert.equal(windowClosed(start, 1, offsets, start - 59 * 60000), false, '59m out: the 1-hour reminder is due');
+assert.equal(windowClosed(start, 1, offsets, start - 10 * 60000), false, 'a restart 10m before the start still sends the last call');
+assert.equal(windowClosed(start, 1, offsets, start + 60000), true, 'after the start nothing is due');
 console.log('PASS: event reminder windows');

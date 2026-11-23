@@ -172,8 +172,13 @@ const attendanceOf = (event = {}, b = {}) => {
 
 /** "tomorrow", "in 2 hours", "in 3 days" — for a reminder's headline. */
 const startsIn = (ms) => {
+    // The 1-hour reminder lands anywhere from ~60 down to a few minutes out
+    // (a restart, a busy sweep), so say the minutes rather than a rounded hour.
+    const minutes = Math.round(ms / 60000);
+    if (minutes < 5) return 'shortly';
+    if (minutes < 50) return `in ${Math.round(minutes / 5) * 5} minutes`;
+    if (minutes < 90) return 'in 1 hour';
     const hours = Math.max(0, Math.round(ms / (60 * 60 * 1000)));
-    if (hours < 1) return 'shortly';
     if (hours < 20) return `in ${hours} hour${hours === 1 ? '' : 's'}`;
     if (hours <= 36) return 'tomorrow';
     return `in ${Math.round(hours / 24)} days`;
