@@ -6,6 +6,24 @@ const { authLimiter } = require('../../core/middleware/rateLimit');
 
 const router = express.Router();
 
+const registrationVerification = require('./registrationVerification');
+const asyncHandler = require('../../core/utils/asyncHandler');
+
+router.get('/registration/verification-status', (req, res) => {
+    res.json({ success: true, data: { available: registrationVerification.available() } });
+});
+router.post('/registration/challenges', authLimiter, asyncHandler(async(req, res) => {
+    res.status(201).json({ success: true, data: await registrationVerification.start(req.body || {}) });
+}));
+router.post('/registration/challenges/:id/verify', authLimiter, asyncHandler(async(req, res) => {
+    res.json({ success: true, data: await registrationVerification.verify(req.params.id, req.body || {}) });
+}));
+router.post('/register/verified', authLimiter, authValidators.registerValidator, asyncHandler(async(req, res, next) => {
+    await registrationVerification.consume(req.body);
+    delete req.body.registrationProof;
+    next();
+}), authController.register);
+
 // Public routes
 router.post(
     '/register',
