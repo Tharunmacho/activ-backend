@@ -9,9 +9,9 @@ const router = express.Router();
 const registrationVerification = require('./registrationVerification');
 const asyncHandler = require('../../core/utils/asyncHandler');
 
-router.get('/registration/verification-status', (req, res) => {
-    res.json({ success: true, data: { available: registrationVerification.available() } });
-});
+router.get('/registration/verification-status', asyncHandler(async(req, res) => {
+    res.json({ success: true, data: { available: await registrationVerification.available() } });
+}));
 router.post('/registration/challenges', authLimiter, asyncHandler(async(req, res) => {
     res.status(201).json({ success: true, data: await registrationVerification.start(req.body || {}) });
 }));

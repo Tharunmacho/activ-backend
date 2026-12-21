@@ -32,9 +32,27 @@ function contacts(email, phone) {
     return { email: normalized, phone: mobile.e164 };
 }
 
-function available() {
-    return Boolean(mailer.isConfigured() && meta.isConfigured() &&
-        /^[a-z0-9_]{1,128}$/.test(process.env.ACTIV_REGISTRATION_OTP_TEMPLATE || ''));
+const templateName = () => process.env.ACTIV_REGISTRATION_OTP_TEMPLATE || 'activ_registration_verification';
+const templateLanguage = () => process.env.ACTIV_REGISTRATION_OTP_LANGUAGE || 'en_US';
+let approvalCheck;
+let nextCheck = 0;
+
+async function available() {
+    const waba = process.env.META_WABA_ID;
+    if (!mailer.isConfigured() || !meta.isConfigured() || !/^\d+$/.test(waba || '') ||
+        !/^[a-z0-9_]{1,128}$/.test(templateName())) return false;
+    if (!approvalCheck || Date.now() >= nextCheck) {
+        nextCheck = Date.now() + 60000;
+        const { baseUrl, apiVersion, accessToken } = config.metaCloud;
+        approvalCheck = axios.get(baseUrl + '/' + apiVersion + '/' + waba + '/message_templates', {
+            headers: { Authorization: 'Bearer ' + accessToken },
+            params: { name: templateName(), fields: 'name,status,category,language' }, timeout: 5000
+        }).then(({ data }) => Array.isArray(data?.data) && data.data.some(template =>
+            template.name === templateName() && template.language === templateLanguage() &&
+            template.category === 'AUTHENTICATION' && template.status === 'APPROVED'
+        )).catch(() => false);
+    }
+    return approvalCheck;
 }
 
 async function reserve(recipient) {
@@ -63,8 +81,8 @@ async function sendWhatsApp(phone, code) {
     const param = { type: 'text', text: code };
     const response = await axios.post(baseUrl + '/' + apiVersion + '/' + phoneNumberId + '/messages', {
         messaging_product: 'whatsapp', to: phone, type: 'template',
-        template: { name: process.env.ACTIV_REGISTRATION_OTP_TEMPLATE,
-            language: { code: process.env.ACTIV_REGISTRATION_OTP_LANGUAGE || 'en_US' },
+        template: { name: templateName(),
+            language: { code: templateLanguage() },
             components: [{ type: 'body', parameters: [param] },
                 { type: 'button', sub_type: 'url', index: '0', parameters: [param] }] }
     }, { headers: { Authorization: 'Bearer ' + accessToken }, timeout: timeoutMs, validateStatus: () => true });
@@ -72,7 +90,7 @@ async function sendWhatsApp(phone, code) {
 }
 
 async function start(body) {
-    if (!available()) throw unavailable();
+    if (!await available()) throw unavailable();
     const target = contacts(body.email, body.phone);
     const emailReservation = await reserve(target.email);
     try {

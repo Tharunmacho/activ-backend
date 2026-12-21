@@ -20,6 +20,8 @@ function matches(filter) {
 
 async function main() {
     process.env.ACTIV_REGISTRATION_OTP_TEMPLATE = 'fixture_auth';
+    process.env.META_WABA_ID = '123';
+    axios.get = async () => ({ data: { data: [{ name: 'fixture_auth', category: 'AUTHENTICATION', language: 'en_US', status: 'APPROVED' }] } });
     mailer.isConfigured = meta.isConfigured = () => true;
     mailer.send = async message => {
         assert.equal(message.privateRecipientOnly, true);
@@ -64,7 +66,7 @@ async function main() {
     await assert.rejects(verification.verify(expired, codes), { statusCode: 400 });
     blocked = true; await assert.rejects(start(), { statusCode: 429 }); blocked = false;
     failDelivery = true; await assert.rejects(start(), { statusCode: 503 }); assert.equal(row, null);
-    delete process.env.ACTIV_REGISTRATION_OTP_TEMPLATE;
+    delete process.env.META_WABA_ID;
     await assert.rejects(start(), { statusCode: 503 });
     console.log('Verified signup mock checks passed.');
 }
