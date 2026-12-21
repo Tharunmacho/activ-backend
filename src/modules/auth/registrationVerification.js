@@ -15,8 +15,9 @@ const challengeSchema = new mongoose.Schema({
 const quotaSchema = new mongoose.Schema({
     _id: String, count: Number, reservation: String, nextSend: Date, expires: { type: Date, expires: 0 }
 });
-const Challenge = mongoose.model('RegistrationChallenge', challengeSchema);
-const Quota = mongoose.model('RegistrationDeliveryQuota', quotaSchema);
+const layout = require('../../config/dataLayout');
+const Challenge = layout.model('RegistrationChallenge', challengeSchema);
+const Quota = layout.model('RegistrationDeliveryQuota', quotaSchema);
 const tenMinutes = 600000;
 const emailRule = Joi.string().email({ tlds: { allow: false } }).max(254);
 const digest = (...parts) => crypto.createHmac('sha256', config.jwt.secret).update(parts.join('\n')).digest('hex');

@@ -1,11 +1,13 @@
 const assert = require('node:assert/strict');
 const verification = require('../src/modules/auth/registrationVerification');
-const mongoose = require('mongoose');
+const layout = require('../src/config/dataLayout');
+layout.assertAllModelsMapped();
+const connection = layout.connectionFor('members');
 const mailer = require('../src/core/utils/mailer');
 const meta = require('../src/modules/notifications/metaCloud.service');
 const axios = require('axios');
-const Challenge = mongoose.model('RegistrationChallenge');
-const Quota = mongoose.model('RegistrationDeliveryQuota');
+const Challenge = connection.model('RegistrationChallenge');
+const Quota = connection.model('RegistrationDeliveryQuota');
 let row, codes, blocked = false, failDelivery = false;
 
 function matches(filter) {
