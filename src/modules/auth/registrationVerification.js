@@ -13,7 +13,7 @@ const challengeSchema = new mongoose.Schema({
     attempts: Number, state: String, proofDigest: String, expires: { type: Date, expires: 0 }
 });
 const quotaSchema = new mongoose.Schema({
-    _id: String, count: Number, nextSend: Date, expires: { type: Date, expires: 0 }
+    _id: String, count: Number, reservation: String, nextSend: Date, expires: { type: Date, expires: 0 }
 });
 const Challenge = mongoose.model('RegistrationChallenge', challengeSchema);
 const Quota = mongoose.model('RegistrationDeliveryQuota', quotaSchema);
@@ -40,15 +40,17 @@ async function reserve(recipient) {
     const now = new Date();
     const key = digest('signup-quota', recipient);
     // Atomic cooldown and hourly cap per destination, including simultaneous requests.
+    const reservation = crypto.randomUUID();
     const expired = { $lte: ['$expires', now] };
     try {
         await Quota.findOneAndUpdate({ _id: key, $or: [
             { expires: { $lte: now } }, { count: { $lt: 5 }, nextSend: { $lte: now } }
         ] }, [{ $set: {
             count: { $cond: [{ $or: [expired, { $eq: [{ $type: '$count' }, 'missing'] }] }, 1, { $add: ['$count', 1] }] },
-            nextSend: new Date(+now + 60000),
+            reservation, nextSend: new Date(+now + 60000),
             expires: { $cond: [{ $or: [expired, { $eq: [{ $type: '$expires' }, 'missing'] }] }, new Date(+now + 3600000), '$expires'] }
         } }], { upsert: true, updatePipeline: true });
+        return { _id: key, reservation };
     } catch (e) {
         if (e.code === 11000) throw throttled();
         throw e;
@@ -71,8 +73,13 @@ async function sendWhatsApp(phone, code) {
 async function start(body) {
     if (!available()) throw unavailable();
     const target = contacts(body.email, body.phone);
-    await reserve(target.email);
-    await reserve(target.phone);
+    const emailReservation = await reserve(target.email);
+    try {
+        await reserve(target.phone);
+    } catch (error) {
+        await Quota.updateOne(emailReservation, { $inc: { count: -1 }, $set: { nextSend: new Date(0) } });
+        throw error;
+    }
     const id = crypto.randomUUID();
     const code = () => String(crypto.randomInt(100000, 1000000));
     const emailCode = code(), phoneCode = code();

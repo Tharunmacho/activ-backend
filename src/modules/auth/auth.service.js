@@ -139,7 +139,7 @@ const normalizeRole = (r) => {
 };
 
 class AuthService {
-    async register(userData) {
+    async register(userData, { beforeCreate } = {}) {
         const email = String(userData.email || '').toLowerCase().trim();
         await require('../members/memberDeletion.service').releaseArchivedEmail(email);
 
@@ -221,6 +221,8 @@ class AuthService {
                 block: userData.block
             };
         }
+
+        if (beforeCreate) await beforeCreate();
 
         // Create member in "web users" collection (NO password here)
         /*

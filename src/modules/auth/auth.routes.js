@@ -18,11 +18,13 @@ router.post('/registration/challenges', authLimiter, asyncHandler(async(req, res
 router.post('/registration/challenges/:id/verify', authLimiter, asyncHandler(async(req, res) => {
     res.json({ success: true, data: await registrationVerification.verify(req.params.id, req.body || {}) });
 }));
-router.post('/register/verified', authLimiter, authValidators.registerValidator, asyncHandler(async(req, res, next) => {
-    await registrationVerification.consume(req.body);
-    delete req.body.registrationProof;
-    next();
-}), authController.register);
+router.post('/register/verified', authLimiter, authValidators.registerValidator, asyncHandler(async(req, res) => {
+    const { registrationProof, ...fields } = req.body;
+    const result = await require('./auth.service').register(fields, {
+        beforeCreate: () => registrationVerification.consume({ ...fields, registrationProof })
+    });
+    res.status(201).json(require('../../core/utils/ApiResponse').created(result, 'Registration successful'));
+}));
 
 // Public routes
 router.post(
