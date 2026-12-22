@@ -100,6 +100,7 @@ const MODELS = {
     PublicNotice: ['notifications', 'public_notices', A, 'public_notices'],
     VisitorDelivery: ['notifications', 'visitor_deliveries', A, 'visitor_deliveries'],
     ContentBroadcast: ['notifications', 'content_broadcasts', A, 'content_broadcasts'],
+    SocialMediaDelivery: ['notifications', 'social_media_deliveries', A, 'social_media_deliveries'],
     LifecycleOutbox: ['notifications', 'lifecycle_outbox', A, 'lifecycle_outbox'],
     DeliveryRetryBatch: ['notifications', 'delivery_retry_batches', A, 'delivery_retry_batches'],
     NotificationHistoryBatch: ['notifications', 'history_cleanup_batches', A, 'history_cleanup_batches'],

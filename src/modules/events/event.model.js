@@ -330,6 +330,12 @@ const eventSchema = new mongoose.Schema({
         index: true
     },
 
+    // Internal evidence of a confirmed social publication transition.
+    // Historical events must not receive this field automatically.
+    socialPublicationAt: {
+        type: Date
+    },
+
     /**
      * Who the event is for. `all` is every signed-in member; `paid` is members
      * with an active membership only. Enforced in the service — see the note on
@@ -692,4 +698,5 @@ eventSchema.pre('findOneAndUpdate', async function nameUpdatedBanner() {
 });
 
 require('../notifications/contentBroadcast').install(eventSchema, 'event');
+require('../socialMedia/eventPublicationHooks').install(eventSchema);
 module.exports = dataLayout.model('Event', eventSchema);

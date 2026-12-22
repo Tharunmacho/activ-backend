@@ -19,6 +19,7 @@ const server = http.createServer(app);
 const gracefulShutdown = async() => {
     require('./modules/notifications/push.service').stop();
     require('./modules/notifications/lifecycleOutbox').stop();
+    require('./modules/socialMedia/socialMediaScheduler').stop();
     logger.info('Shutting down gracefully...');
 
     server.close(async() => {
@@ -158,6 +159,7 @@ const startServer = async() => {
 
         require('./modules/notifications/push.service').start();
         require('./modules/notifications/lifecycleOutbox').start();
+        require('./modules/socialMedia/socialMediaScheduler').start();
 
         // Renewal reminders: 30 days, 7 days, and on expiry.
         // `MEMBERSHIP_RENEWAL_REMINDERS=false` turns it off.

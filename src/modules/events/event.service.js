@@ -1,5 +1,8 @@
 const mongoose = require('mongoose');
 const Event = require('./event.model');
+const {
+    updateEvent: updateEventWithPublication
+} = require('../socialMedia/publicationUpdate');
 const EventRegistration = require('./eventregistration.model');
 const ApiError = require('../../core/utils/ApiError');
 const { priceFor, memberPriceFor } = require('./eventPricing');
@@ -1148,9 +1151,17 @@ class EventService {
 
         const before = await Event.findOne({ _id: id, archivedAt: null }).lean();
 
-        const updated = await Event.findOneAndUpdate({ _id: id, archivedAt: null }, { $set: data }, { new: true, runValidators: true })
-            .lean()
-            .catch(() => null);
+        const updated = await updateEventWithPublication(
+            Event,
+            { _id: id, archivedAt: null },
+            data
+        ).catch(error => {
+            if (error.code === 'EVENT_PUBLICATION_CONFLICT') {
+                throw error;
+            }
+
+            return null;
+        });
         if (!updated) throw ApiError.notFound('Event not found');
 
         require('./eventChanges.service').announceChange(before, updated);
