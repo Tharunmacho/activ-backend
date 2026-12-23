@@ -72,6 +72,8 @@ Company.findOneAndUpdate = async (filter, patch) => {
     Object.assign(company, patch.$set);
     return clone(company);
 };
+// Numbering needs a real database; company-membership-local.test.js covers it.
+require('../src/modules/members/companyMembership').ensureCompanyNumber = async () => '';
 notifications.dispatchInBackground = (event, recipient, payload) => notices.push({ event, recipient, payload });
 axios.get = async url => {
     const [, requestId, paymentId] = new URL(url).pathname.match(/payment-requests\/([^/]+)(?:\/([^/]+))?\//) || [];
