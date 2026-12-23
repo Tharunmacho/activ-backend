@@ -56,6 +56,8 @@ const errorHandler = (err, req, res, next) => {
         message,
         // Per-field messages ({ email: 'Already registered…' }) a form shows under each box.
         ...(err && err.fields && { fields: err.fields }),
+        // A machine-readable cause, for a client that must act on which refusal it was.
+        ...(err && err.reason && { reason: err.reason }),
         ...(config.env === 'development' && { stack: err.stack }),
     };
 

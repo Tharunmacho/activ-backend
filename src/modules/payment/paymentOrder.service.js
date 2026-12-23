@@ -402,8 +402,7 @@ class PaymentOrderService {
         if (order.status !== 'created') {
             throw ApiError.badRequest(`This order is ${order.status} and cannot be completed`);
         }
-        // Apple has already taken the money by now, and Ask to Buy can take days.
-        if (order.provider !== 'apple' && order.expiresAt && order.expiresAt.getTime() < Date.now()) {
+        if (order.expiresAt && order.expiresAt.getTime() < Date.now()) {
             throw ApiError.badRequest('This order has expired. Please start again.');
         }
 
@@ -524,24 +523,39 @@ class PaymentOrderService {
     /**
      * Activate from an App Store purchase. The signed transaction names its own
      * order, so an interrupted purchase completes later with nothing else sent.
-     * Safe to repeat: the app finishes the purchase only after this succeeds.
+     * Safe to repeat: the app finishes the purchase only after this succeeds,
+     * and the order is marked paid only after the member is activated.
+     *
+     * `reason` marks the refusals that are final for this phone. Anything else
+     * may be money Apple has taken, so the app keeps the purchase and says so.
      */
     async completeApple(user = {}, { transaction } = {}) {
         const paid = apple.verifyTransaction(transaction);
-        const order = await this.findOwnedOrder(user, apple.orderIdFor(paid.appAccountToken));
+        const gatewayPaymentId = String(paid.transactionId);
+        const orderId = apple.orderIdFor(paid.appAccountToken);
+        const order = await this.findOwnedOrder(user, orderId).catch(error => {
+            if (error.statusCode === 403) {
+                error.reason = 'other_member';
+                error.message = 'This App Store payment belongs to another ACTIV account. Sign in with that account to finish it.';
+            }
+            throw error;
+        });
         if (order.provider !== 'apple' || paid.productId !== apple.productIdFor(order)) {
             throw ApiError.badRequest('This App Store payment does not match the order.');
         }
-        if (order.status === 'paid' && order.gatewayPaymentId === String(paid.transactionId)) return { order, already: true };
-        if (paid.environment !== 'Production' && !apple.sandboxAllowed(order.email)) {
-            logger.warn('App Store test payment refused', { orderId: order.orderId, environment: paid.environment });
-            throw ApiError.forbidden('This is a test payment and cannot activate a membership.');
+        if (order.status === 'paid') {
+            if (order.gatewayPaymentId === gatewayPaymentId) return order;
+            logger.error('A second App Store payment arrived for a paid order', { orderId, gatewayPaymentId });
+            throw ApiError.badRequest('This order was already paid with a different App Store payment.');
         }
-        const gatewayPaymentId = String(paid.transactionId);
-        return this.completePayment(user, {
-            orderId: order.orderId, gatewayPaymentId, signature: sign(order.orderId, gatewayPaymentId),
-            paymentMethod: paid.environment === 'Production' ? 'app_store' : 'app_store_test',
+        if (paid.environment !== 'Production' && !apple.sandboxAllowed(order.email)) {
+            logger.warn('App Store test payment refused', { orderId, environment: paid.environment });
+            throw Object.assign(ApiError.forbidden('This is a test payment and cannot activate a membership.'), { reason: 'test_payment' });
+        }
+        await require('./payment.service').settleMembershipOrder(order, gatewayPaymentId, {
+            provider: 'apple', paymentMethod: paid.environment === 'Production' ? 'app_store' : 'app_store_test'
         });
+        return order;
     }
 
     /** What a client may see about its own order. */

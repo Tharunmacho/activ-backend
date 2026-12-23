@@ -544,8 +544,8 @@ class PaymentService {
     }
 
     /** Activate an order whose payment was checked by a trusted caller. */
-    async settleMembershipOrder(order, paymentId) {
-        if (!paymentId || !['membership', 'company_listing'].includes(order.orderType) || order.provider !== 'instamojo') {
+    async settleMembershipOrder(order, paymentId, { provider = 'instamojo', paymentMethod = provider } = {}) {
+        if (!paymentId || !['membership', 'company_listing'].includes(order.orderType) || order.provider !== provider) {
             throw ApiError.badRequest('Invalid verified membership payment');
         }
         const PaymentOrder = require('./paymentorder.model');
@@ -570,7 +570,7 @@ class PaymentService {
                 if (!company) throw ApiError.notFound('The paid company could not be found. Please contact ACTIV with your payment reference.');
                 const settled = await PaymentOrder.findOneAndUpdate({ _id: claimed._id, status: 'created', settlementToken: token }, {
                     $set: { status: 'paid', gatewayRequestId: claimed.gatewayRequestId || claimed.gatewayPaymentId,
-                        gatewayPaymentId: paymentId, paymentMethod: 'instamojo', paidAt: new Date() },
+                        gatewayPaymentId: paymentId, paymentMethod, paidAt: new Date() },
                     $unset: { settlementToken: '', settlementStartedAt: '' }
                 }, { new: true });
                 if (!settled) throw ApiError.badRequest('Payment confirmation is being retried');
@@ -604,7 +604,7 @@ class PaymentService {
                 _id: claimed._id, status: 'created', settlementToken: token
             }, { $set: {
                 status: 'paid', gatewayRequestId: claimed.gatewayRequestId || claimed.gatewayPaymentId,
-                gatewayPaymentId: paymentId, paymentMethod: 'instamojo', paidAt: new Date()
+                gatewayPaymentId: paymentId, paymentMethod, paidAt: new Date()
             }, $unset: { settlementToken: '', settlementStartedAt: '' } }, { new: true });
             if (!settled) throw ApiError.badRequest('Payment confirmation is being retried');
             await announceActivation(member, { amount: claimed.amount, orderId: claimed.orderId, planName: claimed.planName });

@@ -38,7 +38,7 @@ function verifyTransaction(jws, { rootFingerprint = APPLE_ROOT_G3 } = {}) {
         }
     } catch { throw refuse(); }
     if (payload.bundleId !== BUNDLE_ID || !payload.transactionId || !payload.appAccountToken) throw refuse();
-    if (payload.revocationDate) throw ApiError.badRequest('This App Store payment was refunded.');
+    if (payload.revocationDate) throw Object.assign(ApiError.badRequest('This App Store payment was refunded.'), { reason: 'refunded' });
     return payload;
 }
 

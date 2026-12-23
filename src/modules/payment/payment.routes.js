@@ -489,18 +489,6 @@ router.post('/complete', verifyToken, asyncHandler(async(req, res) => {
         signature: body.signature,
         paymentMethod: body.paymentMethod
     });
-    return announceCompleted(res, { order, member, renewed });
-}));
-
-/** POST /api/v1/payment/apple/complete  Body: { transaction } - StoreKit's signed transaction. */
-router.post('/apple/complete', verifyToken, asyncHandler(async(req, res) => {
-    const result = await orderService.completeApple(req.user, { transaction: req.body && req.body.transaction });
-    if (result.already) return res.json(ApiResponse.success({ orderId: result.order.orderId, status: 'paid' }, 'Payment already confirmed'));
-    return announceCompleted(res, result);
-}));
-
-/** Receipt and notices for a completed order, whichever way it was paid. */
-async function announceCompleted(res, { order, member, renewed }) {
     if (order.orderType === 'company_listing') {
         return res.json(ApiResponse.success({ orderId: order.orderId, companyId: order.companyId, status: 'paid' }, 'Company publishing payment confirmed'));
     }
@@ -575,7 +563,13 @@ async function announceCompleted(res, { order, member, renewed }) {
         { ...(member.toObject ? member.toObject() : member), renewed: renewed === true },
         renewed ? 'Payment verified and membership renewed' : 'Payment verified and membership activated',
     ));
-}
+}));
 
+
+/** POST /api/v1/payment/apple/complete  Body: { transaction } - StoreKit's signed transaction. Safe to repeat. */
+router.post('/apple/complete', verifyToken, asyncHandler(async(req, res) => {
+    const order = await orderService.completeApple(req.user, { transaction: req.body && req.body.transaction });
+    res.json(ApiResponse.success({ orderId: order.orderId, status: 'paid' }, 'Payment confirmed'));
+}));
 
 module.exports = router;
