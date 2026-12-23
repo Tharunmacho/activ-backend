@@ -7,6 +7,7 @@ const ApiError = require('../../core/utils/ApiError');
 const mailer = require('../../core/utils/mailer');
 const meta = require('../notifications/metaCloud.service');
 const { validateMobile } = require('../common/phoneNumber');
+const { registrationContactAvailability } = require('./registrationContacts');
 
 const challengeSchema = new mongoose.Schema({
     _id: String, email: String, phone: String, emailDigest: String, phoneDigest: String,
@@ -92,6 +93,9 @@ async function sendWhatsApp(phone, code) {
 async function start(body) {
     if (!await available()) throw unavailable();
     const target = contacts(body.email, body.phone);
+    const taken = await registrationContactAvailability(target.email, body.phone);
+    if (taken.email) throw ApiError.conflict('Email already registered. Please sign in instead.');
+    if (taken.phoneNumber) throw ApiError.conflict('Mobile number already registered. Please sign in instead.');
     const emailReservation = await reserve(target.email);
     try {
         await reserve(target.phone);
@@ -134,12 +138,23 @@ async function verify(id, body) {
     return { registrationProof, expiresInSeconds: 600 };
 }
 
-async function consume(body) {
-    const target = contacts(body.email, body.phoneNumber);
+function proofQuery(body) {
     const proof = body.registrationProof;
-    if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof) || !await Challenge.findOneAndDelete({
-        ...target, state: 'verified', expires: { $gt: new Date() }, proofDigest: digest('proof', proof)
-    })) throw ApiError.unauthorized('Registration verification has expired. Please verify again.');
+    if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof)) {
+        throw ApiError.unauthorized('Verify your mobile number via WhatsApp and your email before registering. Use the ACTIV website or update the app.');
+    }
+    return { ...contacts(body.email, body.phoneNumber), state: 'verified',
+        expires: { $gt: new Date() }, proofDigest: digest('proof', proof) };
 }
 
-module.exports = { available, start, verify, consume };
+const proofExpired = () => ApiError.unauthorized('Registration verification has expired. Please verify again.');
+
+async function checkProof(body) {
+    if (!await Challenge.exists(proofQuery(body))) throw proofExpired();
+}
+
+async function consume(body) {
+    if (!await Challenge.findOneAndDelete(proofQuery(body))) throw proofExpired();
+}
+
+module.exports = { available, start, verify, checkProof, consume };

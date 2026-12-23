@@ -26,6 +26,7 @@ const memberDetailsSchema = new mongoose.Schema({
         required: function requiredForCompletedRegistration() { return this.registrationIncomplete !== true; },
         trim: true
     },
+    signupContactsVerifiedAt: { type: Date, select: false },
     /**
      * The number this member is reachable on over WhatsApp.
      *
@@ -387,5 +388,11 @@ memberDetailsSchema.pre('aggregate', function () {
 memberDetailsSchema.index({ state: 1, district: 1, block: 1 });
 memberDetailsSchema.index({ membershipStatus: 1, membershipType: 1 });
 memberDetailsSchema.index({ createdAt: -1 });
+// Existing imported profiles can contain duplicate or missing phone numbers.
+memberDetailsSchema.index({ phoneNumber: 1 }, {
+    name: 'unique_verified_signup_phone',
+    unique: true,
+    partialFilterExpression: { signupContactsVerifiedAt: { $exists: true } },
+});
 
 module.exports = dataLayout.model('MemberDetails', memberDetailsSchema);

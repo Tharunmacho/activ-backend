@@ -27,9 +27,18 @@ async function main() {
     const app = express(); app.use(express.json()); app.use('/auth', require('../src/modules/auth/auth.routes'));
     app.use((error, req, res, next) => res.status(error.statusCode || 500).json({ message: error.message }));
     const password = 'Fixture-first-password-2026!';
-    const social = async (provider, suffix = '') => oauth.exchange(await oauth.create(provider, {
-        subject: `${provider}-subject${suffix}`, email: `${provider}${suffix}@example.test`, name: 'Fixture Member', verified: true,
-    }));
+    const provisioned = new Set();
+    const social = async (provider, suffix = '') => {
+        const email = `${provider}${suffix}@example.test`;
+        if (!provisioned.has(email)) {
+            await Member.create({ email, fullName: 'Fixture Member', registrationIncomplete: true });
+            await Auth.create({ email, passwordLoginEnabled: false });
+            provisioned.add(email);
+        }
+        return oauth.exchange(await oauth.create(provider, {
+            subject: `${provider}-subject${suffix}`, email, name: 'Fixture Member', verified: true,
+        }));
+    };
     const set = (token, body = {}) => request(app).post('/auth/set-password').set('Authorization', `Bearer ${token}`)
         .send({ newPassword: password, confirmPassword: password, ...body });
     assert.equal((await request(app).post('/auth/set-password').send({ newPassword: password, confirmPassword: password })).status, 401);

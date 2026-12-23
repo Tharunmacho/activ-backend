@@ -18,17 +18,9 @@ router.post('/registration/challenges', authLimiter, asyncHandler(async(req, res
 router.post('/registration/challenges/:id/verify', authLimiter, asyncHandler(async(req, res) => {
     res.json({ success: true, data: await registrationVerification.verify(req.params.id, req.body || {}) });
 }));
-router.post('/register/verified', authLimiter, authValidators.registerValidator, asyncHandler(async(req, res) => {
-    const { registrationProof, ...fields } = req.body;
-    const result = await require('./auth.service').register(fields, {
-        beforeCreate: () => registrationVerification.consume({ ...fields, registrationProof })
-    });
-    res.status(201).json(require('../../core/utils/ApiResponse').created(result, 'Registration successful'));
-}));
-
-// Public routes
+// Both paths require contact verification, including requests from older clients.
 router.post(
-    '/register',
+    ['/register/verified', '/register'],
     authLimiter,
     authValidators.registerValidator,
     authController.register
@@ -71,18 +63,10 @@ router.get('/reset-password/verify', authLimiter, authController.verifyResetToke
  */
 router.post('/check-availability', authLimiter, async(req, res, next) => {
     try {
-        const MemberDetails = require('../members/memberdetails.model');
-        const MemberAuth = require('./auth.model');
-        const email = String((req.body && req.body.email) || '').toLowerCase().trim();
-        const digits = String((req.body && req.body.phoneNumber) || '').replace(/\D/g, '').slice(-10);
-        const [inDetails, inAuth, byPhone] = await Promise.all([
-            email ? MemberDetails.exists({ email }) : null,
-            email ? MemberAuth.exists({ email }) : null,
-            digits.length === 10
-                ? MemberDetails.exists({ phoneNumber: new RegExp(`${digits.split('').join('\\D*')}$`) })
-                : null
-        ]);
-        res.json({ success: true, data: { email: !!(inDetails || inAuth), phoneNumber: !!byPhone } });
+        const { registrationContactAvailability } = require('./registrationContacts');
+        const email = String(req.body?.email || '').trim().toLowerCase();
+        const availability = await registrationContactAvailability(email, req.body?.phoneNumber);
+        res.json({ success: true, data: availability });
     } catch (error) {
         next(error);
     }

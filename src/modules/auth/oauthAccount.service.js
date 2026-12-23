@@ -27,6 +27,18 @@ async function create(provider, who) {
         name: String(who.name || '').trim().slice(0, 150), expiresAt: new Date(Date.now() + TTL * 1000) });
     return jwt.sign({ t: 'oauth-handoff', p: provider, jti: id }, config.jwt.secret, { expiresIn: TTL });
 }
+// First-time members use the same contact verification regardless of provider.
+async function needsRegistration(provider, who) {
+    const email = cleanEmail(who.email);
+    if (who.verified !== true || !email || !who.subject) return false;
+    const [identity, account, admin] = await Promise.all([
+        Identity.exists({ provider, subject: who.subject }),
+        Auth.exists({ email }),
+        admins.findRawByEmail(email),
+    ]);
+    return !(identity || account || admin);
+}
+
 async function read(code) {
     let claims;
     try { claims = jwt.verify(String(code || ''), config.jwt.secret); } catch { throw expired(); }
@@ -74,45 +86,21 @@ async function accountFor(flow, email, expectedLinkedAuthId) {
         if (!auth) throw ApiError.unauthorized('This linked ACTIV account is unavailable. Please contact support.');
         return auth;
     }
-    let auth = await Auth.findOne({ email }).select('email isActive').lean();
-    if (!auth && await admins.findRawByEmail(email)) throw ApiError.forbidden('Administrators sign in with their email and password on the admin login page.');
-    let profile = await Member.findOne({ email });
-    if (auth?.isActive === false || profile?.isActive === false) throw ApiError.forbidden('Your account has been blocked by the organisation. Please contact ACTIV administration.');
-    if (auth && !profile) throw ApiError.unauthorized('Your ACTIV profile is unavailable. Please contact support.');
-    if (profile && /admin/i.test(String(profile.role || ''))) throw ApiError.forbidden('Administrators sign in on the admin login page.');
-    let createdProfile = false;
+    const auth = await Auth.findOne({ email }).select('email isActive').lean();
     if (!auth) {
-        if (!profile) {
-            try {
-                profile = await Member.create({ email, fullName: flow.name || '', phoneNumber: '', state: '', district: '', block: '',
-                    registrationIncomplete: true, role: 'member', isActive: true, profileCompleted: false, membershipStatus: 'pending', membershipType: 'none' });
-                createdProfile = true;
-            } catch (error) {
-                if (error?.code !== 11000) throw error;
-                profile = await Member.findOne({ email });
-                if (!profile || profile.isActive === false) throw ApiError.forbidden('This account is unavailable. Please contact ACTIV administration.');
-            }
-        }
-        try {
-            auth = await Auth.create({ email, passwordLoginEnabled: false, isActive: true });
-        } catch (error) {
-            if (error?.code === 11000) auth = await Auth.findOne({ email }).select('email isActive').lean();
-            if (!auth) {
-                if (createdProfile && !await Auth.exists({ email })) await Member.deleteOne({ _id: profile._id });
-                throw error;
-            }
-        }
+        if (await admins.findRawByEmail(email)) throw ApiError.forbidden('Administrators sign in with their email and password on the admin login page.');
+        throw ApiError.forbidden('Create an ACTIV account and verify your mobile number and email before using social sign-in.');
     }
-    if (auth.isActive === false) throw ApiError.forbidden('Your account has been blocked by the organisation. Please contact ACTIV administration.');
+    const profile = await Member.findOne({ email }).select('isActive role').lean();
+    if (auth.isActive === false || profile?.isActive === false) throw ApiError.forbidden('Your account has been blocked by the organisation. Please contact ACTIV administration.');
+    if (!profile) throw ApiError.unauthorized('Your ACTIV profile is unavailable. Please contact support.');
+    if (/admin/i.test(String(profile.role || ''))) throw ApiError.forbidden('Administrators sign in on the admin login page.');
     try { await Identity.create({ provider: flow.provider, subject: flow.subject, authId: auth._id }); }
     catch (error) {
         if (error?.code !== 11000) throw error;
         const winner = await Identity.findOne({ provider: flow.provider, subject: flow.subject }).lean();
         if (String(winner?.authId || '') !== String(auth._id)) throw ApiError.conflict('This social account is already linked to another ACTIV account.');
     }
-    if (createdProfile) await require('../notifications/notification.service').dispatchInBackground('ACCOUNT_REGISTERED', {
-        id: profile._id, name: profile.fullName, email: profile.email,
-    });
     return auth;
 }
 async function exchange(code, input = {}) {
@@ -143,4 +131,4 @@ async function exchange(code, input = {}) {
     if (!session) throw ApiError.unauthorized('Your ACTIV profile is unavailable. Please contact support.');
     return session;
 }
-module.exports = { create, exchange, requestEmail, cleanEmail };
+module.exports = { create, exchange, requestEmail, cleanEmail, needsRegistration };

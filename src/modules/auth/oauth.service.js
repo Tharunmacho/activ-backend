@@ -24,8 +24,8 @@ const accounts = require('./oauthAccount.service');
  * A provider subject identifies a social account. Previously linked subjects
  * reopen the same member account even if its provider email changes. First
  * association requires a trustworthy verified email or our single-use email
- * challenge. New accounts remain incomplete/unapproved until application
- * submission and the normal admin approval workflow. Admin access is refused.
+ * challenge. New members complete verified signup before using social sign-in.
+ * Admin access is refused.
  *
  * CSRF: the `state` is a signed token carrying a nonce that must match a
  * cookie set on /start, so a callback URL crafted by somebody else cannot
@@ -288,6 +288,7 @@ const handleCallback = async(provider, req, res) => {
         return back({ error: reason, provider });
     }
 
+    if (await accounts.needsRegistration(provider, who)) return back({ error: 'no_account', provider });
     const handoff = await accounts.create(provider, who);
     logger.info('Social provider authenticated', { provider });
     return back({ code: handoff, provider });

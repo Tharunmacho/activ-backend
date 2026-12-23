@@ -13,6 +13,7 @@ const logger = require('../../config/logger');
 const adminRepository = require('../admin/admin.repository');
 const regionService = require('../regions/region.service');
 const { internationalFromPhone, validateMobile } = require('../common/phoneNumber');
+const { findAccountByPhone } = require('./registrationContacts');
 const mailer = require('../../core/utils/mailer');
 const notificationService = require('../notifications/notification.service');
 const accountCapabilities = require('./accountCapabilities');
@@ -139,7 +140,14 @@ const normalizeRole = (r) => {
 };
 
 class AuthService {
-    async register(userData, { beforeCreate } = {}) {
+    async registerVerified(userData) {
+        const verification = require('./registrationVerification');
+        await verification.checkProof(userData);
+        await MemberDetails.init();
+        return this.register(userData, { verification });
+    }
+
+    async register(userData, { verification } = {}) {
         const email = String(userData.email || '').toLowerCase().trim();
         await require('../members/memberDeletion.service').releaseArchivedEmail(email);
 
@@ -166,20 +174,10 @@ class AuthService {
             throw err;
         }
 
-        /*
-         * ONE ACCOUNT PER MOBILE NUMBER, as per email. Compared on the last ten
-         * digits so "+91 90923 17264", "919092317264" and "9092317264" are one
-         * number whichever way it was typed or stored.
-         */
-        const phoneDigits = String(userData.phoneNumber || '').replace(/\D/g, '').slice(-10);
-        if (phoneDigits.length === 10) {
-            const anyFormat = new RegExp(`${phoneDigits.split('').join('\\D*')}$`);
-            const samePhone = await MemberDetails.findOne({ phoneNumber: anyFormat }).select('_id').lean();
-            if (samePhone) {
-                const err = ApiError.conflict('Mobile number already registered');
-                err.fields = { phoneNumber: 'This mobile number is already registered. Please sign in instead.' };
-                throw err;
-            }
+        if (await findAccountByPhone(userData.phoneNumber)) {
+            const err = ApiError.conflict('Mobile number already registered');
+            err.fields = { phoneNumber: 'This mobile number is already registered. Please sign in instead.' };
+            throw err;
         }
 
         // An applicant may only register into a region that has an active admin
@@ -222,7 +220,7 @@ class AuthService {
             };
         }
 
-        if (beforeCreate) await beforeCreate();
+        if (verification) await verification.consume(userData);
 
         // Create member in "web users" collection (NO password here)
         /*
@@ -256,6 +254,7 @@ class AuthService {
              */
             phoneNumber: phone.ok ? phone.stored : userData.phoneNumber,
             whatsappNumber: whatsapp.ok ? whatsapp.stored : (phone.ok ? phone.stored : ''),
+            signupContactsVerifiedAt: verification ? new Date() : undefined,
             state: region.state,
             district: region.district,
             block: region.block,
@@ -270,7 +269,14 @@ class AuthService {
             membershipType: 'none'
         });
 
-        await memberDetails.save();
+        try {
+            await memberDetails.save();
+        } catch (error) {
+            if (error?.code === 11000 && error.keyPattern?.phoneNumber) {
+                throw ApiError.conflict('Mobile number already registered');
+            }
+            throw error;
+        }
 
         /*
          * The credential write is the one that can still fail — the unique index

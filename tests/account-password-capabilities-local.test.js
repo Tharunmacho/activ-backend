@@ -50,6 +50,8 @@ const passed = name => { checks++; console.log(`PASS ${name}`); };
     const sessions = [];
     for (const provider of ['google', 'linkedin', 'facebook']) {
         const email = `${provider}@example.test`;
+        await Member.create({ email, fullName: `${provider} Member`, registrationIncomplete: true });
+        await Auth.create({ email, passwordLoginEnabled: false });
         const code = await oauth.create(provider, { subject: `${provider}-subject`, email, verified: provider !== 'facebook', name: `${provider} Member` });
         let session = await oauth.exchange(code);
         if (provider === 'facebook') {
@@ -67,7 +69,7 @@ const passed = name => { checks++; console.log(`PASS ${name}`); };
         const again = await oauth.exchange(await oauth.create(provider, { subject: `${provider}-subject`, verified: false }));
         assert.equal(String(again.user.id), String(session.user.id));
         safe(session);
-        passed(`${provider} registers and signs in again without creating a fake ACTIV password`);
+        passed(`${provider} links and signs into an existing social-only account without creating a fake password`);
     }
     const social = sessions[0]; const socialId = String(social.user.id);
     for (const endpoint of ['/auth/me', '/members/my-profile']) {
