@@ -10,6 +10,7 @@ const { renewalFor, renewalBase } = require('../members/membershipState');
 const notificationService = require('../notifications/notification.service');
 const ApiError = require('../../core/utils/ApiError');
 const logger = require('../../config/logger');
+const apple = require('./appleTransaction');
 
 /**
  * Order-based payment, replacing "the client says it paid".
@@ -112,7 +113,7 @@ class PaymentOrderService {
      * The caller names a plan; the price comes from the server's table. Nothing
      * in the request influences what is charged.
      */
-    async createOrder(user = {}, { planId, applicationId, upgrade = false, commencementYear, companyId } = {}) {
+    async createOrder(user = {}, { planId, applicationId, upgrade = false, commencementYear, companyId, store } = {}) {
         upgrade = upgrade === true;
         const userId = user.userId || user.id || user._id;
         if (!mongoose.Types.ObjectId.isValid(userId)) {
@@ -195,7 +196,7 @@ class PaymentOrderService {
             amount: plan.amount,
             membershipType: plan.membershipType,
             applicationId: applicationId || '',
-            provider: isMockMode() ? 'mock' : 'gateway',
+            provider: store === 'apple' ? 'apple' : isMockMode() ? 'mock' : 'gateway',
             expiresAt: new Date(Date.now() + ORDER_TTL_MINUTES * 60 * 1000)
         });
 
@@ -219,7 +220,8 @@ class PaymentOrderService {
                 membershipType: order.membershipType,
                 provider: order.provider,
                 expiresAt: order.expiresAt,
-                mockMode: isMockMode()
+                mockMode: isMockMode(),
+                ...(order.provider === 'apple' ? { productId: apple.productIdFor(order), appAccountToken: apple.tokenFor(order.orderId) } : {})
             },
             member
         };
@@ -400,7 +402,8 @@ class PaymentOrderService {
         if (order.status !== 'created') {
             throw ApiError.badRequest(`This order is ${order.status} and cannot be completed`);
         }
-        if (order.expiresAt && order.expiresAt.getTime() < Date.now()) {
+        // Apple has already taken the money by now, and Ask to Buy can take days.
+        if (order.provider !== 'apple' && order.expiresAt && order.expiresAt.getTime() < Date.now()) {
             throw ApiError.badRequest('This order has expired. Please start again.');
         }
 
@@ -516,6 +519,29 @@ class PaymentOrderService {
         });
 
         return { order: claimed, member, renewed: renewing };
+    }
+
+    /**
+     * Activate from an App Store purchase. The signed transaction names its own
+     * order, so an interrupted purchase completes later with nothing else sent.
+     * Safe to repeat: the app finishes the purchase only after this succeeds.
+     */
+    async completeApple(user = {}, { transaction } = {}) {
+        const paid = apple.verifyTransaction(transaction);
+        const order = await this.findOwnedOrder(user, apple.orderIdFor(paid.appAccountToken));
+        if (order.provider !== 'apple' || paid.productId !== apple.productIdFor(order)) {
+            throw ApiError.badRequest('This App Store payment does not match the order.');
+        }
+        if (order.status === 'paid' && order.gatewayPaymentId === String(paid.transactionId)) return { order, already: true };
+        if (paid.environment !== 'Production' && !apple.sandboxAllowed(order.email)) {
+            logger.warn('App Store test payment refused', { orderId: order.orderId, environment: paid.environment });
+            throw ApiError.forbidden('This is a test payment and cannot activate a membership.');
+        }
+        const gatewayPaymentId = String(paid.transactionId);
+        return this.completePayment(user, {
+            orderId: order.orderId, gatewayPaymentId, signature: sign(order.orderId, gatewayPaymentId),
+            paymentMethod: paid.environment === 'Production' ? 'app_store' : 'app_store_test',
+        });
     }
 
     /** What a client may see about its own order. */
