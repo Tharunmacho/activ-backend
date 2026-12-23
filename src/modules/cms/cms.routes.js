@@ -362,6 +362,7 @@ router.put('/membership', controller.saveMembership);
 
 
 router.get('/contact-messages', controller.listContactMessages);
+router.get('/contact-messages/:id/attachment', controller.getReportedAttachment);
 router.patch('/contact-messages/:id/status', controller.setMessageStatus);
 router.delete('/contact-messages/:id', controller.deleteContactMessage);
 

@@ -172,6 +172,66 @@ const removeFile = async(value) => {
     }
 };
 
+/**
+ * Remove every copy of one upload: disk, resized variants, bucket and GridFS.
+ * Unlike `removeFile` it resolves false when any copy may be left. Never throws.
+ */
+const removeEverywhere = async(value) => {
+    const name = safeRel(value);
+    if (!name || name !== value) return false;
+    let ok = true;
+    const failed = (where, err) => {
+        ok = false;
+        logger.warn(`Could not remove the upload ${name} from ${where}: ${(err && err.message) || 'not connected'}`);
+    };
+    // Durable copies first: while one exists, a request can restore the disk copy.
+    if (!(await objectStore.removeObject(name))) ok = false;
+    const store = bucket();
+    if (!store) failed('database');
+    else {
+        try { for (const file of await findFiles(store, name)) await store.delete(file._id); } catch (err) { failed('database', err); }
+    }
+    const missing = err => err && err.code === 'ENOENT';
+    const target = path.join(UPLOADS_DIR, name);
+    await fs.promises.unlink(target).catch(err => { if (!missing(err)) failed('disk', err); });
+    // Each upload normally has a version folder of its own; rmdir keeps a used one.
+    if (name.split('/').length > 2) await fs.promises.rmdir(path.dirname(target)).catch(() => null);
+    try {
+        const variants = path.join(UPLOADS_DIR, '.variants'), stem = `${name.split('/').join('__')}.`;
+        for (const file of await fs.promises.readdir(variants)) {
+            if (file.startsWith(stem) && /^\d+(?:\.whatsapp)?\.(?:webp|jpg)$/.test(file.slice(stem.length))) await fs.promises.unlink(path.join(variants, file));
+        }
+    } catch (err) { if (!missing(err)) failed('variants', err); }
+    return ok;
+};
+
+/** Every stored photo in `members/<name>-<id>/`, for exactly this member id. */
+const listMemberFiles = async(id) => {
+    if (!/^[a-f\d]{24}$/i.test(String(id))) return [];
+    const names = new Set(), mine = folder => folder.endsWith(`-${id}`);
+    const add = name => { if (safeRel(name) === name) names.add(name); };
+    const root = path.join(UPLOADS_DIR, 'members');
+    const read = dir => fs.promises.readdir(dir, { withFileTypes: true }).catch(err => { if (err.code === 'ENOENT') return []; throw err; });
+    for (const folder of (await read(root)).filter(entry => entry.isDirectory() && mine(entry.name))) {
+        for (const entry of await read(path.join(root, folder.name))) {
+            if (entry.isFile()) add(`members/${folder.name}/${entry.name}`);
+            else if (entry.isDirectory()) {
+                for (const file of await read(path.join(root, folder.name, entry.name))) if (file.isFile()) add(`members/${folder.name}/${entry.name}/${file.name}`);
+            }
+        }
+    }
+    const store = bucket();
+    if (store) (await store.find({ filename: new RegExp(`^members/[^/]*-${id}/`) }).toArray()).forEach(file => add(file.filename));
+    // Last: a bucket that cannot be listed must not hide what was found above.
+    try {
+        const { folders } = await objectStore.list('members/');
+        for (const folder of folders.filter(name => mine(name.replace(/\/$/, '')))) (await objectStore.list(folder, { deep: true })).files.forEach(add);
+    } catch (err) {
+        logger.error(`Photos of member ${id} in the S3 bucket could not be listed: ${err && err.message}`);
+    }
+    return [...names];
+};
+
 /** The files multer attached to this request, whatever shape it used. */
 const filesOf = (req) => {
     const out = [];
@@ -452,6 +512,8 @@ module.exports = {
     persistFile,
     persistBuffer,
     removeFile,
+    removeEverywhere,
+    listMemberFiles,
     persistUploadsMiddleware,
     serveFromBucket,
     serveFromDatabase,

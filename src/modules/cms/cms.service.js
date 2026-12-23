@@ -2014,11 +2014,15 @@ class CmsService {
             email: clip(email, 200),
             phone: clip(payload.phone, 30),
             subject: clip(payload.subject, 200),
-            message: clip(message, 5000),
+            // A report also carries its heading and the reporter's words beside the quote.
+            message: clip(message, meta.report ? 7000 : 5000),
             status: 'new',
             source: meta.member ? 'member_dashboard' : 'website',
             memberId: meta.member ? clip(meta.member.userId || meta.member.id || '', 40) : '',
             applicationRef: meta.member ? clip(payload.applicationRef, 40) : '',
+            // From `meta`, never the payload: this is also the public form's writer.
+            kind: meta.report ? 'report' : 'message',
+            reportedAttachment: meta.report?.attachment || undefined,
             meta: { ip: clip(meta.ip, 60), userAgent: clip(meta.userAgent, 300) },
         });
 
@@ -2055,9 +2059,22 @@ class CmsService {
     }
 
     async deleteContactMessage(id) {
-        const doc = await ContactMessage.findByIdAndDelete(id);
+        const doc = await ContactMessage.findByIdAndDelete(id).select('+reportedAttachment.storageName');
         if (!doc) throw ApiError.notFound('Message not found');
+        // The report was all that kept this file once its chat was gone. A file
+        // still in a conversation, or in another report, stays.
+        const { CHAT_FILE, removeUnreferenced } = require('../members/memberFiles');
+        const file = doc.reportedAttachment?.storageName;
+        if (file && CHAT_FILE.test(file)) await removeUnreferenced([file]);
         return { id };
+    }
+
+    /** The one file a report is about — never any other chat attachment. */
+    async reportedAttachment(id) {
+        const doc = require('mongoose').isValidObjectId(id)
+            ? await ContactMessage.findOne({ _id: id, kind: 'report' }).select('+reportedAttachment.storageName').lean() : null;
+        if (!doc?.reportedAttachment?.storageName) throw ApiError.notFound('This report has no attachment');
+        return doc.reportedAttachment;
     }
 
     // ============================================================ events

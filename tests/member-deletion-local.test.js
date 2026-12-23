@@ -59,7 +59,10 @@ let mongo;
         PlatinumRequest: { memberId: id },
         Activity: { memberId: id },
         Notification: { user: member._id },
-        NotificationLog: { data: { memberId: id } },
+        // The shape `notification.service.log` really writes: the owner is `user`.
+        NotificationLog: { user: member._id, event: 'APPLICATION_SUBMITTED', channel: 'email', recipient: input.email, recipientName: input.fullName, data: {} },
+        LifecycleOutbox: { key: 'fixture-remove', event: 'APPLICATION_SUBMITTED', recipient: { id, email: input.email }, payload: {} },
+        CmsContactMessage: { memberId: id, name: input.fullName, email: input.email, message: 'An ordinary enquiry' },
         PaymentOrder: { memberId: id, orderType: 'membership' },
     };
     for (const [name, data] of Object.entries(fixtures)) {
@@ -68,6 +71,12 @@ let mongo;
     }
     await raw('PaymentOrder').insertOne({ memberId: id, orderType: 'event_booking', testMarker: 'event-payment' });
     await raw('EventBooking').insertOne({ memberId: id, testMarker: 'keep-event' });
+    await raw('NotificationLog').insertMany([{ data: { memberId: id }, testMarker: 'remove' }, { user: unrelatedId, recipient: input.email, testMarker: 'other-log' }]);
+    await raw('LifecycleOutbox').insertOne({ key: 'fixture-object-id', recipient: { id: { _id: id } }, testMarker: 'remove' });
+    await raw('CmsContactMessage').insertMany([
+        { memberId: id, kind: 'report', subject: 'Content report: Spam or scam', testMarker: 'report' },
+        { memberId: id, source: 'member_dashboard', subject: 'Content report: Spam or scam', testMarker: 'report' }, // filed before `kind` existed
+    ]);
     const pendingSocial = await oauth.create('google', { subject: 'deleted-google-subject', email: input.email, verified: true, name: 'Deletion fixture' });
     const middleware = (handler, token) => new Promise((resolve, reject) => {
         const req = { headers: { authorization: `Bearer ${token}` } };
@@ -92,6 +101,8 @@ let mongo;
     }
     assert.equal(await raw('PaymentOrder').countDocuments({ testMarker: 'event-payment' }), 1);
     assert.equal(await raw('EventBooking').countDocuments({ testMarker: 'keep-event' }), 1);
+    assert.equal(await raw('NotificationLog').countDocuments({ testMarker: 'other-log' }), 1, 'another member\'s log is kept');
+    assert.equal(await raw('CmsContactMessage').countDocuments({ testMarker: 'report' }), 2, 'abuse reports are kept');
     assert(await layout.collection('membershipCounters').findOne({ _id: 'number:ACTIV-STU-20261013-001' }));
     const next = await auth.register({ ...input, password: 'New-password-123!' });
     assert.notEqual(String(next.user.id), id);

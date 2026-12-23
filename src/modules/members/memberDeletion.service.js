@@ -3,6 +3,7 @@ const Member = require('./memberdetails.model');
 const Auth = require('../auth/auth.model');
 const ApiError = require('../../core/utils/ApiError');
 const layout = require('../../config/dataLayout');
+const logger = require('../../config/logger');
 const cache = require('../../core/cache/cacheClient');
 const { CACHE_KEYS } = require('../../core/cache/cacheKeys');
 const { invalidateMemberContext } = require('../common/memberContext');
@@ -21,6 +22,10 @@ const validId = value => {
  * The profile holds its unique email until every dependent write succeeds.
  * A partial failure is retryable and never reported as a completed deletion.
  * The final operation physically deletes the profile; no archive copy is made.
+ *
+ * `actor.self` is the member deleting their own account. Their profile is NOT
+ * locked first: a lock would refuse their session and their sign-in, so a
+ * failure part-way would leave them unable to finish what they asked for.
  */
 async function purgeMember(id, actor = {}) {
     const _id = validId(id);
@@ -38,7 +43,7 @@ async function purgeMember(id, actor = {}) {
     if (member.deletionAuthId === undefined) {
         const credential = await Auth.findOne({ email: member.email }).select('_id').lean();
         await Member.collection.updateOne({ _id, email: member.email, role: memberRoles, deletionAuthId: { $exists: false } }, {
-            $set: { deletionAuthId: credential?._id || null, deletedAt: member.deletedAt || new Date(),
+            $set: actor.self ? { deletionAuthId: credential?._id || null } : { deletionAuthId: credential?._id || null, deletedAt: member.deletedAt || new Date(),
                 deletedBy: String(actor.userId || actor.id || actor._id || member.deletedBy || ''),
                 isActive: false, membershipStatus: 'cancelled' }
         });
@@ -46,7 +51,7 @@ async function purgeMember(id, actor = {}) {
         // concurrent retry could otherwise remove a fresh registration's login.
         member = await Member.collection.findOne({ _id, role: memberRoles });
         if (!member) return { id: String(_id), deleted: true, removed: {} };
-    } else {
+    } else if (!actor.self) {
         await Member.collection.updateOne({ _id }, { $set: { deletedAt: member.deletedAt || new Date(), isActive: false, membershipStatus: 'cancelled' } });
     }
     await invalidateMemberContext(String(_id));
@@ -61,15 +66,27 @@ async function purgeMember(id, actor = {}) {
     }
     const companies = await collection('Company').find({ userId: owner }, { projection: { _id: 1 } }).toArray();
     const companyIds = { $in: companies.map(row => row._id) };
-    const conversations = await collection('Conversation').find({ participants: owner }, { projection: { _id: 1 } }).toArray();
+    // Remembered on the profile, which goes last, so a retry after some rows are
+    // gone still knows every file. Deliberately not a schema path: nothing a
+    // profile update sends may ever add to this list.
+    const files = require('./memberFiles');
+    const owned = await files.collectOwned(member, owner, companyIds);
+    if (owned.length) await Member.collection.updateOne({ _id }, { $addToSet: { deletionFiles: { $each: owned } } });
     const removed = {};
-    const drop = async (name, filter) => { removed[name] = (await collection(name).deleteMany(filter)).deletedCount; };
+    const drop = async (name, filter) => { removed[name] = (removed[name] || 0) + (await collection(name).deleteMany(filter)).deletedCount; };
+    const dropContact = async () => {
+        const conversations = await collection('Conversation').find({ participants: owner }, { projection: { _id: 1 } }).toArray();
+        await drop('Message', { $or: [{ conversationId: { $in: conversations.map(row => row._id) } }, { senderId: owner }] });
+        await drop('Conversation', { participants: owner });
+        await drop('PushDevice', { user: owner });
+        await drop('Notification', { user: owner });
+        await drop('NotificationLog', { $or: [{ user: owner }, { 'data.memberId': owner }, { 'data.userId': owner }, { 'data.member._id': owner }] });
+        await drop('LifecycleOutbox', { $or: [{ 'recipient.id': owner }, { 'recipient.id._id': owner }] });
+    };
     // Dependency-first writes work on standalone MongoDB too. Any failure
     // propagates, leaving the locked root available for a safe retry.
-    await drop('Message', { $or: [{ conversationId: { $in: conversations.map(row => row._id) } }, { senderId: owner }] });
-    await drop('Conversation', { participants: owner });
+    await dropContact();
     await drop('Connection', { $or: [{ senderId: owner }, { recipientId: owner }] });
-    await drop('PushDevice', { user: owner });
     await drop('TrustedCompany', { $or: [{ userId: owner }, { companyId: companyIds }] });
     await drop('StockMovement', { $or: [{ userId: owner }, { companyId: companyIds }] });
     await drop('Product', { $or: [{ userId: owner }, { companyId: companyIds }] });
@@ -82,10 +99,15 @@ async function purgeMember(id, actor = {}) {
     await drop('Application', { userId: owner });
     await drop('PlatinumRequest', { memberId: owner });
     await drop('Activity', { memberId: owner });
-    await drop('Notification', { user: owner });
-    await drop('NotificationLog', { $or: [{ 'data.memberId': owner }, { 'data.userId': owner }, { 'data.member._id': owner }] });
+    // Enquiries sent while signed in. Abuse reports stay: moderation needs them.
+    // Reports filed before `kind` existed are known by their subject.
+    await drop('CmsContactMessage', { memberId: { $in: strings }, kind: { $ne: 'report' },
+        $nor: [{ source: 'member_dashboard', subject: /^Content report: / }] });
     await drop('PaymentOrder', { memberId: owner, orderType: { $in: ['membership', 'company_listing', null] } });
     // Event, booking and donation history keep their existing behavior.
+    // Never throws: a file that cannot be removed is logged, not a failed deletion.
+    const listed = await Member.collection.findOne({ _id }, { projection: { deletionFiles: 1 } });
+    await files.removeOwned(_id, member.deletionAuthId, [...new Set([...owned, ...(listed?.deletionFiles || [])])]);
     if (member.deletionAuthId) {
         const authId = new mongoose.Types.ObjectId(String(member.deletionAuthId));
         const identities = await collection('OAuthIdentity').find({ authId }, { projection: { provider: 1, subject: 1 } }).toArray();
@@ -97,6 +119,8 @@ async function purgeMember(id, actor = {}) {
         await drop('MemberAuth', { _id: authId });
     }
     removed.MemberDetails = (await Member.collection.deleteOne({ _id, role: memberRoles })).deletedCount;
+    // An unlocked profile could still be written to while the above ran.
+    if (actor.self) await dropContact().catch(error => logger.error(`Late rows of deleted member ${_id} may remain: ${error.message}`));
     await invalidateMemberContext(String(_id));
     await cache.del(CACHE_KEYS.USER(String(_id)));
     await cache.delPattern(CACHE_KEYS.PATTERNS.APPLICATION);
@@ -123,8 +147,13 @@ async function removeOwn(id, { confirmation, password } = {}) {
             throw ApiError.badRequest('Your password is incorrect. Your account has not been deleted.');
         }
     }
-    const { deleted } = await purgeMember(id, { userId: id });
-    return { deleted };
+    try {
+        const { deleted } = await purgeMember(id, { userId: id, self: true });
+        return { deleted };
+    } catch (error) {
+        logger.error(`Member ${id} could not finish deleting their account: ${error.message}`);
+        throw ApiError.internal('Your account could not be fully deleted. Some of your data may already be removed. Please try again to finish.');
+    }
 }
 async function releaseArchivedEmail(email) {
     const archived = await Member.collection.findOne({ email, deletedAt: { $ne: null }, role: memberRoles });

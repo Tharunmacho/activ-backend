@@ -1467,6 +1467,17 @@ const contactMessageSchema = new mongoose.Schema({
     memberId: { type: String, default: '' },
     applicationRef: { type: String, default: '' },
 
+    /** `report` is an abuse report; it outlives the accounts it names. Set by the server only. */
+    kind: { type: String, enum: ['message', 'report'], default: 'message' },
+    /** The chat file a report is about. Staff open it through /contact-messages/:id/attachment. */
+    reportedAttachment: {
+        type: new mongoose.Schema({
+            name: String, mimeType: String, size: Number,
+            storageName: { type: String, select: false },
+        }, { _id: false }),
+        default: undefined,
+    },
+
     /** Kept for abuse triage: the one endpoint anyone at all can write to. */
     meta: {
         ip: { type: String, default: '' },

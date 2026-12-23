@@ -459,6 +459,7 @@ class MessageService {
         if (!label) throw ApiError.badRequest('Choose a reason for the report.');
         let targetId = memberId;
         let quoted = '';
+        let attachment;
         if (conversationId) {
             const conversation = await loadMine(conversationId, meId);
             targetId = otherOf(conversation, meId);
@@ -466,7 +467,12 @@ class MessageService {
                 if (!mongoose.isValidObjectId(messageId)) throw ApiError.notFound('Message not found');
                 const message = await Message.findOne({ _id: toId(messageId), conversationId: conversation._id, senderId: targetId }).lean();
                 if (!message) throw ApiError.notFound('Message not found');
-                quoted = message.deletedAt ? '(deleted by the sender)' : [message.body, message.attachmentUrl && `[attachment: ${message.attachmentUrl}]`].filter(Boolean).join('\n');
+                const file = message.deletedAt ? null : message.attachment;
+                if (file?.storageName) attachment = { name: file.name, mimeType: file.mimeType, size: file.size, storageName: file.storageName };
+                // Older photographs carry only their public address.
+                const described = file?.name ? `[attachment: ${file.name} (${file.mimeType || file.kind || 'file'})]`
+                    : message.attachmentUrl ? `[attachment: photograph ${message.attachmentUrl}]` : '';
+                quoted = message.deletedAt ? '(deleted by the sender)' : [described, message.body].filter(Boolean).join('\n');
             }
         }
         if (!mongoose.isValidObjectId(targetId)) throw ApiError.notFound('That member could not be found');
@@ -479,12 +485,13 @@ class MessageService {
             phone: reporter.phoneNumber,
             subject: `Content report: ${label}`,
             message: [
-                `Reported member: ${target.fullName || 'Member'} (${target.email || 'no email'}, id ${targetId})`,
+                `Reported member: ${String(target.fullName || 'Member').slice(0, 120)} (${target.email || 'no email'}, id ${targetId})`,
                 `Reason: ${label}`,
-                messageId ? `Reported message (id ${messageId}):\n${quoted}` : 'Reported: member profile / conversation',
+                // Before the quote, so a long message can never push it out.
                 String(details || '').trim() ? `Details: ${String(details).trim().slice(0, 1000)}` : '',
+                conversationId && messageId ? `Reported message (id ${messageId}):\n${quoted}` : 'Reported: member profile / conversation',
             ].filter(Boolean).join('\n\n'),
-        }, { member: { userId: String(meId) } });
+        }, { member: { userId: String(meId) }, report: { attachment } });
     }
 
     async remove(conversationId, messageId, meId, scope) {

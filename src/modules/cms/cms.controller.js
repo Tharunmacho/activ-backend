@@ -226,6 +226,12 @@ const setMessageStatus = asyncHandler(async(req, res) => {
     res.json(ApiResponse.success(doc, 'Message updated'));
 });
 
+/** Behind the inbox's own staff gate. Always a download, never rendered inline. */
+const getReportedAttachment = asyncHandler(async(req, res) => {
+    const attachment = await cmsService.reportedAttachment(req.params.id);
+    await require('../messages/messageAttachments').download(attachment, res);
+});
+
 const deleteContactMessage = asyncHandler(async(req, res) => {
     res.json(ApiResponse.success(await cmsService.deleteContactMessage(req.params.id), 'Message deleted'));
 });
@@ -661,7 +667,7 @@ module.exports = {
     getAbout, updateAbout,
     getGallery, getGalleryItem, addGalleryItem, updateGalleryItem, deleteGalleryItem,
     getContactInfo, updateContactInfo, previewContactMap,
-    createContactMessage, listContactMessages, setMessageStatus, deleteContactMessage,
+    createContactMessage, listContactMessages, setMessageStatus, getReportedAttachment, deleteContactMessage,
     getLeaderMessagePurposes, createLeaderMessage,
     listLeaderMessages, updateLeaderMessage, deleteLeaderMessage,
     getEvents, getEvent, createEvent, updateEvent, deleteEvent,

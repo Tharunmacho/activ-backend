@@ -180,19 +180,45 @@ const getObject = async(name, range) => {
     }
 };
 
-/** Delete an object. Never throws. */
+/** Delete an object. Resolves false when the bucket refused or did not answer. Never throws. */
 const removeObject = async(name) => {
+    if (!isEnabled() || !name) return true;
     const c = s3();
-    if (!c || !name) return;
+    if (!c) return false;
     try {
-        await c.send(new sdk.DeleteObjectCommand({ Bucket: cfg().bucket, Key: keyFor(name) }));
+        await c.send(new sdk.DeleteObjectCommand({ Bucket: cfg().bucket, Key: keyFor(name) }), { abortSignal: AbortSignal.timeout(10000) });
+        return true;
     } catch (err) {
         if (!isNotFound(err)) {
             logger.warn('Could not remove an upload from the S3 bucket', {
                 name, status: statusOf(err), error: err && err.message,
             });
+            return false;
         }
+        return true;
     }
+};
+
+/**
+ * Names directly under `prefix`: `{ files, folders }`, relative to the uploads
+ * prefix. Throws when the bucket cannot answer — an empty list means empty.
+ */
+const list = async(prefix, { deep = false } = {}) => {
+    const files = [], folders = [];
+    if (!isEnabled()) return { files, folders };
+    const c = s3();
+    if (!c) throw new Error('The upload bucket is unavailable');
+    const base = keyFor('');
+    let token;
+    do {
+        const out = await c.send(new sdk.ListObjectsV2Command({
+            Bucket: cfg().bucket, Prefix: keyFor(prefix), Delimiter: deep ? undefined : '/', ContinuationToken: token,
+        }), { abortSignal: AbortSignal.timeout(10000) });
+        (out.Contents || []).forEach(row => files.push(String(row.Key).slice(base.length)));
+        (out.CommonPrefixes || []).forEach(row => folders.push(String(row.Prefix).slice(base.length)));
+        token = out.IsTruncated ? out.NextContinuationToken : undefined;
+    } while (token);
+    return { files, folders };
 };
 
 /**
@@ -222,5 +248,6 @@ module.exports = {
     exists,
     getObject,
     removeObject,
+    list,
     probe,
 };
