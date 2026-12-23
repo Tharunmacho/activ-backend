@@ -454,7 +454,7 @@ class MessageService {
      * the association already reviews (CMS > Messages), with the reported words
      * copied in: the sender can withdraw the original at any time.
      */
-    async report(meId, { memberId, conversationId, messageId, reason, details } = {}) {
+    async report(meId, { memberId, conversationId, messageId, companyId, reason, details } = {}) {
         const label = Object.prototype.hasOwnProperty.call(REPORT_REASONS, String(reason)) ? REPORT_REASONS[reason] : '';
         if (!label) throw ApiError.badRequest('Choose a reason for the report.');
         let targetId = memberId;
@@ -475,7 +475,11 @@ class MessageService {
                 quoted = message.deletedAt ? '(deleted by the sender)' : [described, message.body].filter(Boolean).join('\n');
             }
         }
-        if (!mongoose.isValidObjectId(targetId)) throw ApiError.notFound('That member could not be found');
+        // A public company page does not carry its owner's id, so it is looked up here.
+        const company = companyId && mongoose.isValidObjectId(companyId)
+            ? await require('../members/company.model').findById(companyId).select('userId businessName').lean() : null;
+        if (companyId) targetId = company?.userId;
+        if (!mongoose.isValidObjectId(targetId)) throw ApiError.notFound(companyId ? 'That company could not be found' : 'That member could not be found');
         if (String(targetId) === String(meId)) throw ApiError.badRequest('You cannot report yourself.');
         const [reporter, target] = await Promise.all([meId, targetId].map(id => MemberDetails.findById(id).select('fullName email phoneNumber').lean()));
         if (!reporter || !target) throw ApiError.notFound('That member could not be found');
@@ -489,7 +493,8 @@ class MessageService {
                 `Reason: ${label}`,
                 // Before the quote, so a long message can never push it out.
                 String(details || '').trim() ? `Details: ${String(details).trim().slice(0, 1000)}` : '',
-                conversationId && messageId ? `Reported message (id ${messageId}):\n${quoted}` : 'Reported: member profile / conversation',
+                conversationId && messageId ? `Reported message (id ${messageId}):\n${quoted}`
+                    : company ? `Reported: company page "${String(company.businessName || 'Company').slice(0, 120)}" (id ${companyId})` : 'Reported: member profile / conversation',
             ].filter(Boolean).join('\n\n'),
         }, { member: { userId: String(meId) }, report: { attachment } });
     }

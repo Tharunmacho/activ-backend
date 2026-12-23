@@ -112,6 +112,15 @@ const cleanup = []; // every file this test writes is under the git-ignored uplo
   const forged = await request(app).post('/cms/contact-messages').send({ name: 'x', email: 'x@example.test', message: 'x', kind: 'report', reportedAttachment: { name: 'a', storageName: evidence.storageName } });
   assert.equal(forged.status, 201);
   assert.deepEqual([(await ContactMessage.findById(forged.body.data.id).lean()).kind, await ContactMessage.countDocuments({ reportedAttachment: { $exists: true } })], ['message', 1], 'the public form cannot point at a file');
+  const Company = require('../src/modules/members/company.model'), before = await ContactMessage.countDocuments();
+  const shop = await Company.create({ userId: bala.id, businessName: 'Bala Traders', businessType: 'Trader', location: 'Chennai', mobileNumber: '9123456780' });
+  assert.equal((await report('anna', { companyId: String(shop._id), reason: 'offensive' })).status, 201);
+  assert.equal((await report('bala', { companyId: String(shop._id), reason: 'spam' })).status, 400, 'own company');
+  assert.equal((await report('anna', { companyId: anna.id, reason: 'spam' })).status, 404);
+  const companyReport = await ContactMessage.findOne({ message: /Bala Traders/ }).lean();
+  assert.match(companyReport.message, /Reported member: .*Reason: Hateful.*Reported: company page "Bala Traders"/s);
+  assert.equal(await ContactMessage.countDocuments(), before + 1);
+  await Promise.all([ContactMessage.deleteOne({ _id: companyReport._id }), Company.deleteOne({ _id: shop._id })]);
   console.log('PASS report wording and staff-only attachment');
 
   // ---- files: Anna's own go, everybody else's stay, however the path got into her rows
