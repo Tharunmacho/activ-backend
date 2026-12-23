@@ -86,6 +86,18 @@ const remove = asyncHandler(async(req, res) => {
     res.json(ApiResponse.success(await messageService.remove(req.params.id, req.params.messageId, requireCaller(req), req.body?.scope)));
 });
 
+const block = asyncHandler(async(req, res) => {
+    res.json(ApiResponse.success(await messageService.setBlocked(req.params.id, requireCaller(req), true), 'Member blocked'));
+});
+
+const unblock = asyncHandler(async(req, res) => {
+    res.json(ApiResponse.success(await messageService.setBlocked(req.params.id, requireCaller(req), false), 'Member unblocked'));
+});
+
+const report = asyncHandler(async(req, res) => {
+    res.status(201).json(ApiResponse.success(await messageService.report(requireCaller(req), req.body || {}), 'Report received'));
+});
+
 const messageStatus = asyncHandler(async(req, res) => {
     res.json(ApiResponse.success(await messageService.messageStatus(req.params.id, requireCaller(req), req.body?.ids)));
 });
@@ -100,5 +112,8 @@ module.exports = {
     markRead,
     unreadCount,
     remove,
+    block,
+    unblock,
+    report,
     messageStatus,
 };

@@ -99,7 +99,13 @@ const setFirstPassword = asyncHandler(async(req, res) => {
         'Password set. You can now use email and password or your linked social account to sign in.'));
 });
 
+const deleteOwnAccount = asyncHandler(async(req, res) => {
+    const result = await require('../members/memberDeletion.service').removeOwn(req.user.userId, req.body || {});
+    res.set('Cache-Control', 'no-store').json(ApiResponse.success(result, 'Your account has been deleted.'));
+});
+
 module.exports = {
+    deleteOwnAccount,
     register,
     login,
     refreshToken,

@@ -84,6 +84,9 @@ const conversationSchema = new mongoose.Schema({
     lastMessageText: { type: String, default: '', trim: true },
     lastMessageBy: mongoose.Schema.Types.ObjectId,
 
+    /** Participants who blocked the other. While it is non-empty, neither side can send. */
+    blockedBy: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+
     /**
      * Unread count PER PARTICIPANT, keyed by member id.
      *

@@ -107,8 +107,27 @@ async function remove(id, actor) {
     if (actor?.role !== 'super_admin') throw ApiError.forbidden('Only the Super Admin can delete a membership account.');
     return purgeMember(id, actor);
 }
+/**
+ * A member deleting their OWN account from the app. The id comes from their
+ * token. The typed word is always required; the password is too whenever the
+ * account is known to have one (a social-only member has nothing to enter).
+ */
+async function removeOwn(id, { confirmation, password } = {}) {
+    if (String(confirmation || '').trim().toUpperCase() !== 'DELETE') throw ApiError.badRequest('Type DELETE to confirm.');
+    const member = await Member.collection.findOne({ _id: validId(id), role: memberRoles });
+    if (!member) throw ApiError.forbidden('Only a member account can be deleted here.');
+    const capabilities = require('../auth/accountCapabilities');
+    if ((await capabilities.forMemberEmail(member.email)).passwordStatus === 'set') {
+        const credential = await Auth.findOne({ email: member.email }).select('+password');
+        if (!password || !credential || !(await credential.comparePassword(String(password)))) {
+            throw ApiError.badRequest('Your password is incorrect. Your account has not been deleted.');
+        }
+    }
+    const { deleted } = await purgeMember(id, { userId: id });
+    return { deleted };
+}
 async function releaseArchivedEmail(email) {
     const archived = await Member.collection.findOne({ email, deletedAt: { $ne: null }, role: memberRoles });
     if (archived) await purgeMember(archived._id);
 }
-module.exports = { remove, purgeMember, releaseArchivedEmail };
+module.exports = { remove, removeOwn, purgeMember, releaseArchivedEmail };

@@ -135,6 +135,9 @@ router.post('/logout', verifyToken, authController.logout);
 
 router.get('/me', verifyToken, authController.getCurrentUser);
 
+/** A member permanently deletes their own account: { confirmation: 'DELETE', password? }. */
+router.delete('/account', verifyToken, authLimiter, authController.deleteOwnAccount);
+
 router.post('/set-password', verifyToken, authLimiter, authController.setFirstPassword);
 
 router.post(

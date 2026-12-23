@@ -3,6 +3,7 @@ const controller = require('./message.controller');
 const { verifyToken } = require('../../core/middleware/auth');
 const attachments = require('./messageAttachments');
 const { requireNetworking } = require('../common/requireNetworking');
+const { createRateLimiter } = require('../../core/middleware/rateLimit');
 
 /**
  * `/messages` — member-to-member direct messages.
@@ -35,12 +36,17 @@ router.get('/', controller.listConversations);
 router.post('/attachment', attachments.receive, controller.uploadAttachment);
 router.get('/attachments/:attachmentId', controller.downloadAttachment);
 
+/** Report a member or one of their messages. Above `/:id` for the reason given above. */
+router.post('/report', createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30 }), controller.report);
+
 /** Open or start the thread with one member, from their directory profile. */
 router.post('/with/:memberId', controller.openWith);
 
 router.get('/:id', controller.listMessages);
 router.post('/:id', controller.send);
 router.post('/:id/read', controller.markRead);
+router.post('/:id/block', controller.block);
+router.delete('/:id/block', controller.unblock);
 router.post('/:id/message-status', controller.messageStatus);
 router.delete('/:id/messages/:messageId', controller.remove);
 

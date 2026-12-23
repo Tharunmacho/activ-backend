@@ -129,7 +129,18 @@ const shape = (conversation, meId, member) => ({
     lastMessageAt: conversation.lastMessageAt || null,
     lastMessageMine: String(conversation.lastMessageBy || '') === String(meId),
     unread: Number(conversation.unread?.get?.(String(meId)) || 0),
+    // Only the caller's own block is disclosed; the other side is never told who blocked them.
+    blockedByMe: (conversation.blockedBy || []).some(id => String(id) === String(meId)),
 });
+
+/** Reasons a member can give when reporting. The client sends the key, never the sentence. */
+const REPORT_REASONS = {
+    spam: 'Spam or scam',
+    harassment: 'Harassment or bullying',
+    offensive: 'Hateful, sexual or offensive content',
+    impersonation: 'Fake profile or impersonation',
+    other: 'Something else',
+};
 
 class MessageService {
     /**
@@ -291,6 +302,12 @@ class MessageService {
 
         await assertCanMessage(meId, { self: true });
         await assertCanMessage(otherId);
+        const blockedBy = conversation.blockedBy || [];
+        if (blockedBy.length) {
+            throw ApiError.forbidden(blockedBy.some(id => String(id) === String(meId))
+                ? 'You have blocked this member. Unblock them to send a message.'
+                : 'You cannot send messages in this conversation.');
+        }
 
         const message = await Message.create({
             conversationId: conversation._id,
@@ -422,6 +439,52 @@ class MessageService {
         await assertCanMessage(meId, { self: true });
         const rows = await Conversation.find({ participants: toId(meId) }).select('_id').lean();
         return Message.countDocuments({ conversationId: { $in: rows.map(row => row._id) }, senderId: { $ne: toId(meId) }, readAt: null, deletedAt: null, hiddenFor: { $ne: toId(meId) } });
+    }
+
+    /** Block or unblock the other participant. Idempotent; affects both directions of sending. */
+    async setBlocked(conversationId, meId, blocked) {
+        const conversation = await loadMine(conversationId, meId);
+        await Conversation.updateOne({ _id: conversation._id },
+            blocked ? { $addToSet: { blockedBy: toId(meId) } } : { $pull: { blockedBy: toId(meId) } });
+        return { id: String(conversation._id), blockedByMe: !!blocked };
+    }
+
+    /**
+     * Report a member, or one message they sent. It lands in the contact inbox
+     * the association already reviews (CMS > Messages), with the reported words
+     * copied in: the sender can withdraw the original at any time.
+     */
+    async report(meId, { memberId, conversationId, messageId, reason, details } = {}) {
+        const label = Object.prototype.hasOwnProperty.call(REPORT_REASONS, String(reason)) ? REPORT_REASONS[reason] : '';
+        if (!label) throw ApiError.badRequest('Choose a reason for the report.');
+        let targetId = memberId;
+        let quoted = '';
+        if (conversationId) {
+            const conversation = await loadMine(conversationId, meId);
+            targetId = otherOf(conversation, meId);
+            if (messageId) {
+                if (!mongoose.isValidObjectId(messageId)) throw ApiError.notFound('Message not found');
+                const message = await Message.findOne({ _id: toId(messageId), conversationId: conversation._id, senderId: targetId }).lean();
+                if (!message) throw ApiError.notFound('Message not found');
+                quoted = message.deletedAt ? '(deleted by the sender)' : [message.body, message.attachmentUrl && `[attachment: ${message.attachmentUrl}]`].filter(Boolean).join('\n');
+            }
+        }
+        if (!mongoose.isValidObjectId(targetId)) throw ApiError.notFound('That member could not be found');
+        if (String(targetId) === String(meId)) throw ApiError.badRequest('You cannot report yourself.');
+        const [reporter, target] = await Promise.all([meId, targetId].map(id => MemberDetails.findById(id).select('fullName email phoneNumber').lean()));
+        if (!reporter || !target) throw ApiError.notFound('That member could not be found');
+        return require('../cms/cms.service').createContactMessage({
+            name: reporter.fullName || 'ACTIV member',
+            email: reporter.email,
+            phone: reporter.phoneNumber,
+            subject: `Content report: ${label}`,
+            message: [
+                `Reported member: ${target.fullName || 'Member'} (${target.email || 'no email'}, id ${targetId})`,
+                `Reason: ${label}`,
+                messageId ? `Reported message (id ${messageId}):\n${quoted}` : 'Reported: member profile / conversation',
+                String(details || '').trim() ? `Details: ${String(details).trim().slice(0, 1000)}` : '',
+            ].filter(Boolean).join('\n\n'),
+        }, { member: { userId: String(meId) } });
     }
 
     async remove(conversationId, messageId, meId, scope) {
