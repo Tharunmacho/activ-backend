@@ -127,6 +127,31 @@ async function main() {
         assert.equal(calls.filter(c => c.body.eventId === String(event._id)).length, 1);
     }
 
+    // 7b. A post that never reached n8n is retried later, then handed to a person after five attempts.
+    const sent = event => calls.filter(c => c.body.eventId === String(event._id)).length;
+    const due = event => Delivery.updateOne({ eventId: event._id }, { $set: { nextAttemptAt: new Date(0) } });
+    reply = () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); };
+    const offline = await create();
+    await work(3);
+    assert.equal(sent(offline), 1, 'waits before trying again');
+    assert.equal((await job(offline._id)).status, 'pending');
+    assert.ok((await job(offline._id)).nextAttemptAt > new Date(Date.now() + 240000));
+    reply = () => ({ ok: true, status: 200 });
+    await due(offline); await work(3);
+    assert.equal(sent(offline), 2);
+    assert.equal((await job(offline._id)).status, 'submitted');
+    reply = () => ({ ok: false, status: 404 });
+    const missing = await create();
+    for (let i = 0; i < 8; i++) { await due(missing); await work(); }
+    assert.equal(sent(missing), 5);
+    assert.equal((await job(missing._id)).status, 'needs_review');
+    reply = () => ({ ok: true, status: 200 });
+
+    // 7c. An event without a title is never posted.
+    const untitled = await create({ title: '' });
+    await reconcile(); await work(2);
+    assert.equal(sent(untitled), 0);
+
     // 8. Clients cannot forge the internal marker.
     await assert.rejects(Event.findOneAndUpdate({ _id: old._id }, { $set: { socialPublicationAt: new Date() } }), /internally managed/);
     require('../src/config/dataLayout').assertAllModelsMapped();

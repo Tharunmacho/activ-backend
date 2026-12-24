@@ -28,6 +28,9 @@ function isEligible(event, now = Date.now()) {
 
     if (isPastEvent(event, now)) return false;
 
+    // The CMS allows an unfinished event; a public post needs its name.
+    if (!String(event.title || '').trim()) return false;
+
     if (typeof event.slug !== 'string') return false;
 
     if (event.slug.length > 200) return false;

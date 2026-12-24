@@ -125,10 +125,19 @@ async function processBatch() {
 
             const response = await deliver(latestEvent);
 
+            const retry = response.status === 'retry' &&
+                job.attempts < config.maxAttempts;
+
             result = {
                 status: response.status === 'submitted'
                     ? 'submitted'
-                    : 'needs_review',
+                    : retry ? 'pending' : 'needs_review',
+                // 5, 10, 20, then 40 minutes.
+                ...(retry && {
+                    nextAttemptAt: new Date(
+                        Date.now() + 300000 * 2 ** (job.attempts - 1)
+                    )
+                }),
                 eventSlug: event.slug,
                 lastError: response.status === 'submitted'
                     ? ''
@@ -140,6 +149,14 @@ async function processBatch() {
             status: 'needs_review',
             lastError: 'worker_processing_error'
         };
+    }
+
+    if (result.status === 'needs_review') {
+        const logger = require('../../config/logger');
+
+        logger.warn(
+            `Facebook event post needs a manual check: event ${job.eventId}, ${result.lastError}`
+        );
     }
 
     await Delivery.updateOne(filter, {
