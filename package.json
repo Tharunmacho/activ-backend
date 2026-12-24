@@ -11,6 +11,7 @@
     "test": "jest --coverage",
     "test:watch": "jest --watch",
     "test:event-module": "node tests/event-module-local.test.js",
+    "test:facebook-events": "node tests/facebook-events-local.test.js",
     "test:workflow": "node tests/approval-workflow.test.js",
     "test:regions": "node tests/region-architecture.test.js && node tests/india-regions.test.js",
     "test:dashboard": "node tests/member-dashboard.test.js",

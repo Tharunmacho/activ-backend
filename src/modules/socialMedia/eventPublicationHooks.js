@@ -156,17 +156,12 @@ function install(schema) {
         if (!before || before.status !== 'draft') return;
 
         // Apply concurrency protection to every
-        // conditional draft publication.
-        if (!before.updatedAt) {
-            throw new Error(
-                'Event publication requires an update timestamp'
-            );
-        }
-
+        // conditional draft publication. `null` also matches an old
+        // draft that never had an update timestamp.
         this.setQuery({
             $and: [
                 filter,
-                { updatedAt: before.updatedAt }
+                { updatedAt: before.updatedAt || null }
             ]
         });
 

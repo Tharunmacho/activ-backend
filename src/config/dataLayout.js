@@ -142,6 +142,7 @@ const MODELS = {
 /** Raw (non-Mongoose) collections: key -> [area, collection, legacy db, legacy collection]. */
 const RAW = {
     whatsappInbound: ['notifications', 'whatsapp_inbound', A, 'whatsapp_inbound'],
+    socialMediaActivation: ['notifications', 'social_media_activation', A, 'social_media_activation'],
     adminIdCounters: ['admins', 'admin_id_counters', A, 'admin_id_counters'],
     membershipCounters: ['members', 'membership_counters', A, 'membership_counters'],
     donationCounters: ['payments', 'donation_counters', A, 'donation_counters'],
