@@ -2399,7 +2399,13 @@ class CmsService {
 
         const before = await Event.findById(id).lean().catch(() => null);
 
-        const doc = await Event.findOneAndUpdate({ _id: id, archivedAt: null }, { $set: update }, { new: true, runValidators: true }).lean();
+        const doc = await require(
+            '../socialMedia/publicationUpdate'
+        ).updateEvent(
+            Event,
+            { _id: id, archivedAt: null },
+            update
+        );
         if (!doc) throw ApiError.notFound('Event not found');
 
         if (before) await reclaim(before.bannerUrl);
